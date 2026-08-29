@@ -75,6 +75,31 @@
   }
   .legend-title{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-right:4px}
   .legend-note{font-size:11px;color:var(--muted);font-style:italic;flex-basis:100%;margin-top:2px}
+
+  /* barra de busca */
+  .searchbar{padding:12px 24px;background:var(--panel);border-bottom:1px solid var(--line);position:relative}
+  .search-wrap{position:relative;max-width:460px}
+  .search-ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:14px;opacity:.6}
+  #searchInput{
+    width:100%;padding:10px 36px 10px 36px;border:1px solid var(--line);border-radius:11px;
+    background:var(--paper);font-size:14px;transition:.15s
+  }
+  #searchInput:focus{outline:none;border-color:var(--brand);background:#fff;box-shadow:0 0 0 3px var(--brand-soft)}
+  .search-clear{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:7px;background:var(--line);color:var(--ink);font-size:12px;display:grid;place-items:center}
+  .search-clear:hover{background:var(--c-limite-bg);color:var(--c-limite)}
+  .search-results{max-width:460px;margin-top:8px;display:flex;flex-direction:column;gap:6px}
+  .sr-item{
+    display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;
+    background:var(--paper);cursor:pointer;transition:.12s;text-align:left;width:100%
+  }
+  .sr-item:hover{border-color:var(--brand);background:var(--brand-soft)}
+  .sr-thumb{width:38px;height:38px;border-radius:8px;object-fit:cover;flex-shrink:0;background:#fff;border:1px solid var(--line);display:grid;place-items:center;font-size:15px;color:var(--muted)}
+  .sr-info{flex:1;min-width:0}
+  .sr-name{font-size:13px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sr-sub{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sr-date{font-size:11px;font-weight:600;color:var(--brand-ink);background:var(--brand-soft);padding:3px 8px;border-radius:7px;flex-shrink:0;white-space:nowrap}
+  .sr-empty{font-size:13px;color:var(--muted);padding:8px 2px}
+  .sr-hl{background:#fde68a;border-radius:3px;padding:0 1px}
   .chip{
     display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:20px;
     font-size:12px;font-weight:600;
@@ -302,6 +327,7 @@
   .detail-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
   .detail-actions .btn{padding:8px 14px;font-size:13px}
   .btn-mini{padding:8px 10px !important;font-size:12px !important}
+  .day-tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--line)}
   .empty-day{text-align:center;padding:30px 10px;color:var(--muted)}
   .empty-day .big{font-size:38px;margin-bottom:8px}
 
@@ -394,6 +420,15 @@
   <span class="legend-title">Cores do dia</span>
 </div>
 
+<div class="searchbar">
+  <div class="search-wrap">
+    <span class="search-ico">🔍</span>
+    <input type="text" id="searchInput" placeholder="Buscar produto por nome ou código..." oninput="doSearch(this.value)" autocomplete="off">
+    <button class="search-clear" id="searchClear" onclick="clearSearch()" style="display:none" title="Limpar">✕</button>
+  </div>
+  <div class="search-results" id="searchResults"></div>
+</div>
+
 <div class="cal-wrap">
   <div class="weekdays">
     <div class="weekday">Dom</div><div class="weekday">Seg</div><div class="weekday">Ter</div>
@@ -437,6 +472,7 @@ let events=[];   // {id,date,title,types:[..],notes,products:[{name,code,supplie
 let view=new Date();
 let editingId=null;
 let copiedProject=null;   // projeto copiado para colar em outro dia
+let copiedDay=null;       // lista de projetos de um dia copiado
 
 // chamada genérica à API (GET para ler, POST para gravar)
 async function api(action,payload){
@@ -685,6 +721,55 @@ function esc(s){return(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':
 function changeMonth(d){view.setMonth(view.getMonth()+d);render()}
 function goToday(){view=new Date();render()}
 
+/* ============ Busca de produtos ============ */
+function normaliza(s){return (s||'').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
+function realceHTML(texto,termo){
+  const t=esc(texto||'');
+  if(!termo)return t;
+  const idx=normaliza(t).indexOf(normaliza(termo));
+  if(idx<0)return t;
+  return t.slice(0,idx)+'<span class="sr-hl">'+t.slice(idx,idx+termo.length)+'</span>'+t.slice(idx+termo.length);
+}
+function doSearch(q){
+  const termo=q.trim();
+  document.getElementById('searchClear').style.display=termo?'grid':'none';
+  const box=document.getElementById('searchResults');
+  if(!termo){box.innerHTML='';return;}
+  const alvo=normaliza(termo);
+  const achados=[];
+  events.forEach(ev=>{
+    (ev.products||[]).forEach(p=>{
+      const nome=normaliza(p.name), cod=normaliza(p.code);
+      if((nome&&nome.indexOf(alvo)>=0)||(cod&&cod.indexOf(alvo)>=0)){
+        achados.push({ev,p});
+      }
+    });
+  });
+  // ordena por data (mais recentes primeiro)
+  achados.sort((a,b)=> (b.ev.date||'').localeCompare(a.ev.date||''));
+  if(achados.length===0){
+    box.innerHTML=`<div class="sr-empty">Nenhum produto encontrado para «${esc(termo)}».</div>`;
+    return;
+  }
+  box.innerHTML=achados.slice(0,30).map(({ev,p})=>{
+    const thumb=p.photo?`<img class="sr-thumb" src="${p.photo}">`:`<div class="sr-thumb">📦</div>`;
+    const sub=[p.code?'Cód: '+realceHTML(p.code,termo):'',p.supplier?esc(p.supplier):'','em '+esc(ev.title)].filter(Boolean).join(' · ');
+    return `<button class="sr-item" onclick="openDay('${ev.date}')">
+      ${thumb}
+      <div class="sr-info">
+        <div class="sr-name">${realceHTML(p.name||'(produto sem nome)',termo)}</div>
+        <div class="sr-sub">${sub}</div>
+      </div>
+      <span class="sr-date">${fmtBR(ev.date)}</span>
+    </button>`;
+  }).join('') + (achados.length>30?`<div class="sr-empty">Mostrando 30 de ${achados.length} resultados. Refine a busca.</div>`:'');
+}
+function clearSearch(){
+  document.getElementById('searchInput').value='';
+  doSearch('');
+  document.getElementById('searchInput').focus();
+}
+
 /* ============ Legenda de cores (automáticas) ============ */
 function renderLegend(){
   const box=document.getElementById('legend');
@@ -750,15 +835,23 @@ function openDay(date){
     });
   }
   const modal=document.getElementById('modal');
+  const temProjetos=dayEvents.length>0;
+  const podeColar=copiedProject||copiedDay;
   modal.innerHTML=`
     <div class="modal-head">
       <h2>🗓️ ${fmtBR(date)}<span class="date-sub"> · ${['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'][new Date(date+'T00:00').getDay()]}</span></h2>
       <button class="close-x" onclick="closeModal()">×</button>
     </div>
-    <div class="modal-body">${body}</div>
+    <div class="modal-body">
+      ${temProjetos?`<div class="day-tools">
+        <button class="btn btn-ghost btn-mini" onclick="copyDay('${date}')" title="Copiar todos os projetos deste dia">📑 Copiar dia inteiro (${dayEvents.length})</button>
+      </div>`:''}
+      ${body}
+    </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal()">Fechar</button>
-      <div style="display:flex;gap:8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+        ${copiedDay?`<button class="btn btn-ghost" onclick="pasteDay('${date}')" title="Colar todos os projetos copiados neste dia">📑 Colar dia (${copiedDay.length})</button>`:''}
         ${copiedProject?`<button class="btn btn-ghost" onclick="pasteProject('${date}')" title="Colar o projeto copiado neste dia">📋 Colar «${esc((copiedProject.title||'projeto').slice(0,18))}»</button>`:''}
         <button class="btn btn-primary" onclick="openForm('${date}')">+ Novo projeto</button>
       </div>
@@ -818,6 +911,32 @@ async function pasteProject(date){
   render();openDay(date);
   try{ await cloudSaveEvent(novo); toast('Projeto colado neste dia!'); }
   catch(e){ toast('Erro ao salvar cópia: '+e.message,true); }
+}
+
+/* ============ Copiar / Colar DIA INTEIRO ============ */
+function copyDay(date){
+  const doDia=events.filter(e=>e.date===date);
+  if(doDia.length===0)return;
+  copiedDay=JSON.parse(JSON.stringify(doDia));   // todos os projetos do dia
+  copiedProject=null;                            // prioriza o dia
+  toast(`Dia copiado (${doDia.length} projeto${doDia.length>1?'s':''}). Abra outro dia e clique em "Colar dia".`);
+  openDay(date);
+}
+async function pasteDay(date){
+  if(!copiedDay||copiedDay.length===0)return;
+  const novos=copiedDay.map(orig=>{
+    const n=JSON.parse(JSON.stringify(orig));
+    n.id=uid();n.date=date;n.status=null;
+    return n;
+  });
+  novos.forEach(n=>events.push(n));
+  render();openDay(date);
+  toast('Colando '+novos.length+' projeto(s)…');
+  try{
+    for(const n of novos){ await cloudSaveEvent(n); }  // salva um a um na nuvem
+    toast('Dia colado! '+novos.length+' projeto(s) adicionados.');
+    openDay(date);
+  }catch(e){ toast('Erro ao salvar: '+e.message,true); }
 }
 
 /* ============ Formulário ============ */
