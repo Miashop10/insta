@@ -671,9 +671,7 @@ function render(){
     // A partir de 2027: arrastar/soltar (ou colar) foto no dia abre o cadastro rápido
     if(!c.out && c.date>='2027-01-01'){
       cell.classList.add('drop-ready');
-      cell.addEventListener('dragover',e=>{e.preventDefault();cell.classList.add('dragover')});
-      cell.addEventListener('dragleave',e=>{if(!cell.contains(e.relatedTarget))cell.classList.remove('dragover')});
-      cell.addEventListener('drop',e=>dropPhotoOnDay(e,c.date));
+      cell.dataset.date=c.date;
       cell.addEventListener('mouseenter',()=>{hoverDate=c.date});
     }
 
@@ -1348,25 +1346,71 @@ function openLightbox(src,title){
 function closeLightbox(){const lb=document.getElementById('lightbox');if(lb)lb.classList.remove('show')}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeLightbox()});
 
-// colar imagem em qualquer lugar do formulário: aplica ao último produto (cria um se não houver)
+// extrai imagem de um clipboard/dataTransfer
+function imagemDe(dataOrClip){
+  if(!dataOrClip)return null;
+  const items=dataOrClip.items;
+  if(items){ for(const it of items){ if(it.type&&it.type.indexOf('image/')===0){const f=it.getAsFile();if(f)return f;} } }
+  if(dataOrClip.files){ for(const f of dataOrClip.files){ if(f.type&&f.type.indexOf('image/')===0)return f; } }
+  return null;
+}
+// acha a célula de dia (2027+) a partir de um elemento ou ponto
+function celulaDoDia(target){
+  let el=target;
+  while(el&&el!==document.body){
+    if(el.classList&&el.classList.contains('drop-ready')&&el.dataset&&el.dataset.date)return el.dataset.date;
+    el=el.parentElement;
+  }
+  return null;
+}
+
+/* ===== DRAG & DROP no nível do documento (robusto) ===== */
+// impede o navegador de abrir/baixar a imagem quando o arraste cai em qualquer lugar
+document.addEventListener('dragover',e=>{
+  e.preventDefault();
+  const dia=celulaDoDia(e.target);
+  document.querySelectorAll('.cell.dragover').forEach(c=>c.classList.remove('dragover'));
+  if(dia){ const cell=document.querySelector('.cell.drop-ready[data-date="'+dia+'"]'); if(cell)cell.classList.add('dragover'); }
+});
+document.addEventListener('dragleave',e=>{
+  if(e.relatedTarget===null){ document.querySelectorAll('.cell.dragover').forEach(c=>c.classList.remove('dragover')); }
+});
+document.addEventListener('drop',e=>{
+  e.preventDefault();
+  document.querySelectorAll('.cell.dragover').forEach(c=>c.classList.remove('dragover'));
+  // se o formulário estiver aberto, o drop na miniatura já é tratado localmente
+  const overlayOpen=document.getElementById('overlay').classList.contains('show');
+  if(overlayOpen)return;
+  const dia=celulaDoDia(e.target);
+  if(!dia||dia<'2027-01-01')return;
+  const dt=e.dataTransfer;if(!dt)return;
+  const img=imagemDe(dt);
+  if(img){ quickAddFromPhoto(dia,img); return; }
+  // imagem arrastada de outra aba (vem como URL)
+  const url=dt.getData('text/uri-list')||dt.getData('text/plain');
+  if(url&&/^https?:\/\//.test(url)){
+    fetch(url).then(r=>r.blob()).then(b=>quickAddFromPhoto(dia,new File([b],'foto.png',{type:b.type||'image/png'})))
+      .catch(()=>toast('Não consegui baixar a imagem arrastada.',true));
+  }
+});
+
+// colar imagem (Ctrl+V): no formulário -> produto; fora dele, com um dia (2027+) sob o cursor -> cadastro rápido
 document.addEventListener('paste',e=>{
   const overlayOpen=document.getElementById('overlay').classList.contains('show');
   const formOpen=!!document.getElementById('prodList');
-  const items=(e.clipboardData||window.clipboardData)?.items;if(!items)return;
-  let imgFile=null;
-  for(const it of items){ if(it.type&&it.type.indexOf('image/')===0){imgFile=it.getAsFile();break;} }
+  const imgFile=imagemDe(e.clipboardData||window.clipboardData);
   if(!imgFile)return;
-  // Caso 1: formulário aberto -> cola a foto no produto (comportamento existente)
   if(overlayOpen&&formOpen){
     e.preventDefault();
     if(formProducts.length===0){formProducts.push({name:'',code:'',supplier:'',photo:'',notes:''});renderProducts();}
     uploadImageForProduct(formProducts.length-1,imgFile);
     return;
   }
-  // Caso 2 (2027+): colar com um dia sob o cursor -> cadastro rápido nesse dia
   if(!overlayOpen&&hoverDate&&hoverDate>='2027-01-01'){
     e.preventDefault();
     quickAddFromPhoto(hoverDate,imgFile);
+  }else if(!overlayOpen){
+    toast('Passe o mouse sobre o dia (a partir de 2027) e cole a foto.',true);
   }
 });
 document.getElementById('overlay').addEventListener('click',e=>{if(e.target.id==='overlay')closeModal()});
