@@ -121,6 +121,16 @@
     padding:8px;display:flex;flex-direction:column;gap:5px;transition:.15s;position:relative;overflow:hidden
   }
   .cell:hover{border-color:var(--brand);box-shadow:var(--shadow)}
+  .cell.dragover{border-color:var(--brand);border-style:dashed;background:var(--brand-soft);box-shadow:0 0 0 3px var(--brand-soft);transform:scale(1.015)}
+  .cell.dragover::after{content:"📸 Soltar para lançar";position:absolute;inset:0;display:grid;place-items:center;z-index:5;font-size:12px;font-weight:700;color:var(--brand-ink);background:rgba(253,236,220,.72);border-radius:14px;pointer-events:none}
+
+  /* mini-formulário de cadastro rápido por foto */
+  .quick-wrap{display:flex;gap:14px;align-items:flex-start}
+  .quick-thumb{width:110px;height:110px;border-radius:12px;overflow:hidden;flex-shrink:0;background:var(--brand-soft);display:grid;place-items:center;font-size:28px;border:1px solid var(--line)}
+  .quick-thumb img{width:100%;height:100%;object-fit:cover}
+  .quick-fields{flex:1;min-width:0}
+  .quick-note{margin-top:14px;font-size:12px;font-weight:600;color:var(--muted)}
+  .quick-note.ok{color:var(--c-postado)}
   .cell.out{background:transparent;border-color:transparent}
   .cell.out .daynum{color:#c9c3ba}
   .cell.out:hover{box-shadow:none;border-color:transparent}
@@ -473,6 +483,7 @@ let view=new Date();
 let editingId=null;
 let copiedProject=null;   // projeto copiado para colar em outro dia
 let copiedDay=null;       // lista de projetos de um dia copiado
+let hoverDate=null;       // dia (2027+) sob o cursor, para colar foto direto
 
 // chamada genérica à API (GET para ler, POST para gravar)
 async function api(action,payload){
@@ -656,6 +667,15 @@ function render(){
       head.append(actions);
     }
     cell.append(head);
+
+    // A partir de 2027: arrastar/soltar (ou colar) foto no dia abre o cadastro rápido
+    if(!c.out && c.date>='2027-01-01'){
+      cell.classList.add('drop-ready');
+      cell.addEventListener('dragover',e=>{e.preventDefault();cell.classList.add('dragover')});
+      cell.addEventListener('dragleave',e=>{if(!cell.contains(e.relatedTarget))cell.classList.remove('dragover')});
+      cell.addEventListener('drop',e=>dropPhotoOnDay(e,c.date));
+      cell.addEventListener('mouseenter',()=>{hoverDate=c.date});
+    }
 
     if(!c.out){
       const dayEvents=events.filter(ev=>ev.date===c.date);
@@ -1164,6 +1184,95 @@ function dropPhoto(ev,i){
       .catch(()=>toast('Não consegui baixar a imagem arrastada.',true));
   }
 }
+/* ===== Cadastro rápido por foto arrastada/colada no dia (2027+) ===== */
+// arrastar foto sobre a célula do dia
+function dropPhotoOnDay(ev,date){
+  ev.preventDefault();
+  const cell=ev.currentTarget;if(cell)cell.classList.remove('dragover');
+  const dt=ev.dataTransfer;if(!dt)return;
+  if(dt.files&&dt.files.length){quickAddFromPhoto(date,dt.files[0]);return;}
+  const url=dt.getData('text/uri-list')||dt.getData('text/plain');
+  if(url&&/^https?:\/\//.test(url)){
+    fetch(url).then(r=>r.blob()).then(b=>quickAddFromPhoto(date,new File([b],'foto.png',{type:b.type||'image/png'})))
+      .catch(()=>toast('Não consegui baixar a imagem arrastada.',true));
+  }
+}
+
+let quickPhoto=null;   // {dataUrl,url,name,uploading}
+// abre o mini-formulário já com a foto; começa a enviar ao Drive em paralelo
+function quickAddFromPhoto(date,file){
+  if(!file||!file.type||file.type.indexOf('image/')!==0){toast('Isso não parece uma imagem.',true);return;}
+  quickPhoto={dataUrl:'',url:'',name:file.name||('foto_'+Date.now()+'.png'),uploading:true};
+  const r=new FileReader();
+  r.onload=async e=>{
+    quickPhoto.dataUrl=e.target.result;
+    renderQuickForm(date);           // já mostra a prévia
+    try{
+      const res=await cloudUploadPhoto(e.target.result,quickPhoto.name);
+      quickPhoto.url=res.url;
+    }catch(err){ toast('Erro ao enviar foto: '+err.message,true); }
+    quickPhoto.uploading=false;
+    renderQuickForm(date);           // atualiza estado do botão salvar
+  };
+  r.readAsDataURL(file);
+  renderQuickForm(date);             // abre o modal imediatamente (com ⏳)
+}
+function renderQuickForm(date){
+  const foto=quickPhoto&&quickPhoto.dataUrl;
+  const enviando=quickPhoto&&quickPhoto.uploading;
+  const modal=document.getElementById('modal');
+  modal.innerHTML=`
+    <div class="modal-head">
+      <h2>📸 Novo produto · ${fmtBR(date)}</h2>
+      <button class="close-x" onclick="cancelQuick()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="quick-wrap">
+        <div class="quick-thumb">${foto?`<img src="${foto}">`:'<span>⏳</span>'}</div>
+        <div class="quick-fields">
+          <div class="field" style="margin-bottom:10px">
+            <label>Nome do produto</label>
+            <input type="text" id="q-name" placeholder="Ex: Jogo de potes 5pç" autocomplete="off">
+          </div>
+          <div class="field" style="margin:0">
+            <label>Código <span class="opt">(opcional)</span></label>
+            <input type="text" id="q-code" placeholder="Ex: CZ-1042" autocomplete="off">
+          </div>
+        </div>
+      </div>
+      ${enviando?'<div class="quick-note">⏳ Enviando a foto para o Drive…</div>':'<div class="quick-note ok">✅ Foto pronta.</div>'}
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="cancelQuick()">Cancelar</button>
+      <button class="btn btn-primary" id="q-save" onclick="saveQuick('${date}')">Lançar no dia</button>
+    </div>`;
+  document.getElementById('overlay').classList.add('show');
+  const n=document.getElementById('q-name');if(n)n.focus();
+  const inp=document.getElementById('q-name');
+  if(inp)inp.addEventListener('keydown',e=>{if(e.key==='Enter')saveQuick(date)});
+}
+function cancelQuick(){ quickPhoto=null; closeModal(); }
+async function saveQuick(date){
+  const name=(document.getElementById('q-name')||{}).value||'';
+  const code=(document.getElementById('q-code')||{}).value||'';
+  if(!name.trim()){alert('Digite o nome do produto.');return;}
+  if(quickPhoto&&quickPhoto.uploading){toast('Aguarde a foto terminar de enviar…');return;}
+  const foto=(quickPhoto&&(quickPhoto.url||quickPhoto.dataUrl))||'';
+  const novo={
+    id:uid(),date,status:null,
+    title:name.trim(),           // o nome do produto também nomeia o projeto
+    types:['feed'],              // tipo padrão (editável depois)
+    notes:'',
+    products:[{name:name.trim(),code:code.trim(),supplier:'',photo:foto,notes:''}],
+    attachment:null,
+  };
+  events.push(novo);
+  quickPhoto=null;
+  render();openDay(date);
+  try{ await cloudSaveEvent(novo); toast('Produto lançado no dia!'); }
+  catch(e){ toast('Erro ao salvar: '+e.message,true); }
+}
+
 function handleAttach(input){
   const f=input.files[0];if(!f)return;
   const r=new FileReader();
@@ -1243,15 +1352,22 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeLightbox()});
 document.addEventListener('paste',e=>{
   const overlayOpen=document.getElementById('overlay').classList.contains('show');
   const formOpen=!!document.getElementById('prodList');
-  if(!overlayOpen||!formOpen)return;
-  // se o foco está num campo de texto, deixa o comportamento normal (a menos que seja imagem)
   const items=(e.clipboardData||window.clipboardData)?.items;if(!items)return;
   let imgFile=null;
   for(const it of items){ if(it.type&&it.type.indexOf('image/')===0){imgFile=it.getAsFile();break;} }
   if(!imgFile)return;
-  e.preventDefault();
-  if(formProducts.length===0){formProducts.push({name:'',code:'',supplier:'',photo:'',notes:''});renderProducts();}
-  uploadImageForProduct(formProducts.length-1,imgFile);
+  // Caso 1: formulário aberto -> cola a foto no produto (comportamento existente)
+  if(overlayOpen&&formOpen){
+    e.preventDefault();
+    if(formProducts.length===0){formProducts.push({name:'',code:'',supplier:'',photo:'',notes:''});renderProducts();}
+    uploadImageForProduct(formProducts.length-1,imgFile);
+    return;
+  }
+  // Caso 2 (2027+): colar com um dia sob o cursor -> cadastro rápido nesse dia
+  if(!overlayOpen&&hoverDate&&hoverDate>='2027-01-01'){
+    e.preventDefault();
+    quickAddFromPhoto(hoverDate,imgFile);
+  }
 });
 document.getElementById('overlay').addEventListener('click',e=>{if(e.target.id==='overlay')closeModal()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
