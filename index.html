@@ -181,7 +181,12 @@
     padding:6px 6px 8px;text-align:center;cursor:pointer;transition:.15s;background:transparent
   }
   .big-ev:hover{transform:scale(1.02)}
+  .big-ev.has-foto{justify-content:flex-start;gap:2px}
   .big-ev-icon{font-size:26px;line-height:1;display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;justify-content:center}
+  .big-ev-foto{position:relative;display:block;width:100%;height:58px;border-radius:9px;overflow:hidden;background:var(--brand-soft);margin-bottom:2px}
+  .big-ev-foto img{width:100%;height:100%;object-fit:cover;display:block}
+  .big-ev-tipos{position:absolute;top:3px;right:3px;background:rgba(255,255,255,.92);border-radius:7px;padding:1px 4px;display:inline-flex;align-items:center;gap:2px;line-height:1;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+  .big-ev-tipos .type-img{width:15px !important;height:15px !important;border-radius:3px}
   .big-ev-title{
     font-size:13px;font-weight:800;line-height:1.15;color:var(--ink);
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
@@ -588,6 +593,12 @@ function evTypes(ev){
   const out=keys.map(k=>TYPES[k]).filter(Boolean);
   return out.length?out:[{icon:'📌',label:'Projeto'}];
 }
+// escolhe a foto do projeto para mostrar no dia: 1ª foto de produto; senão anexo (se for imagem)
+function fotoDoEvento(ev){
+  if(ev.products){ for(const p of ev.products){ if(p.photo)return p.photo; } }
+  if(ev.attachment&&ev.attachment.url&&/\.(png|jpe?g|webp|gif)$|lh3\.googleusercontent/i.test(ev.attachment.url))return ev.attachment.url;
+  return '';
+}
 // HTML do ícone de um tipo: imagem se houver, senão emoji
 function typeIcon(t,size){
   size=size||18;
@@ -700,10 +711,13 @@ function render(){
         if(ev.attachment)extras.push('📎');
         const icons=tps.map(t=>typeIcon(t,26)).join('');
         const labels=tps.map(t=>t.label).join(' + ');
+        const foto=fotoDoEvento(ev);   // foto do produto/anexo para exibir no dia
         const bigEv=document.createElement('button');
-        bigEv.className='big-ev '+statusCls;
+        bigEv.className='big-ev '+statusCls+(foto?' has-foto':'');
         bigEv.innerHTML=`
-          <span class="big-ev-icon">${icons}</span>
+          ${foto
+            ? `<span class="big-ev-foto"><img src="${foto}" alt="" loading="lazy"><span class="big-ev-tipos">${icons}</span></span>`
+            : `<span class="big-ev-icon">${icons}</span>`}
           <span class="big-ev-title">${esc(ev.title)}</span>
           <span class="big-ev-type">${esc(labels)}</span>
           ${flag}
