@@ -185,6 +185,12 @@
   .big-ev-icon{font-size:26px;line-height:1;display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;justify-content:center}
   .big-ev-foto{position:relative;display:block;width:100%;height:72px;border-radius:9px;overflow:hidden;background:#fff;border:1px solid var(--line);margin-bottom:3px}
   .big-ev-foto img{width:100%;height:100%;object-fit:contain;display:block}
+  /* grid de várias fotos no dia */
+  .big-ev.has-fotos{justify-content:flex-start;gap:2px}
+  .big-ev-grid{display:grid;gap:3px;width:100%;margin-bottom:3px}
+  .big-ev-grid .gi{position:relative;width:100%;aspect-ratio:1/1;border-radius:6px;overflow:hidden;background:#fff;border:1px solid var(--line)}
+  .big-ev-grid .gi img{width:100%;height:100%;object-fit:contain;display:block}
+  .big-ev-grid .gi-more{position:absolute;inset:0;background:rgba(26,22,38,.6);color:#fff;font-size:13px;font-weight:800;display:grid;place-items:center}
   .big-ev-tipos{position:absolute;top:3px;right:3px;background:rgba(255,255,255,.92);border-radius:7px;padding:1px 4px;display:inline-flex;align-items:center;gap:2px;line-height:1;box-shadow:0 1px 3px rgba(0,0,0,.18)}
   .big-ev-tipos .type-img{width:15px !important;height:15px !important;border-radius:3px}
   .big-ev-title{
@@ -599,6 +605,15 @@ function fotoDoEvento(ev){
   if(ev.attachment&&ev.attachment.url&&/\.(png|jpe?g|webp|gif)$|lh3\.googleusercontent/i.test(ev.attachment.url))return ev.attachment.url;
   return '';
 }
+// coleta TODAS as fotos do dia (todos os produtos de todos os projetos do dia)
+function fotosDoDia(dayEvents){
+  const fotos=[];
+  dayEvents.forEach(ev=>{
+    (ev.products||[]).forEach(p=>{ if(p.photo)fotos.push(p.photo); });
+    if(ev.attachment&&ev.attachment.url&&/\.(png|jpe?g|webp|gif)$|lh3\.googleusercontent/i.test(ev.attachment.url))fotos.push(ev.attachment.url);
+  });
+  return fotos;
+}
 // HTML do ícone de um tipo: imagem se houver, senão emoji
 function typeIcon(t,size){
   size=size||18;
@@ -694,59 +709,62 @@ function render(){
 
     if(!c.out){
       const dayEvents=events.filter(ev=>ev.date===c.date);
-      if(dayEvents.length===1){
-        // 1 projeto por dia: card grande ocupando a célula
-        const ev=dayEvents[0];
-        const tps=evTypes(ev);
-        const overdue=ev.status!=='postado' && ev.date<today;
-        const statusCls=ev.status==='postado'?'is-postado':(overdue?'is-atraso':'is-producao');
-        const nprod=(ev.products||[]).length;
-        let flag='';
-        if(ev.status==='postado')flag='<span class="big-flag">✅ Postado</span>';
-        else if(overdue)flag='<span class="big-flag">⚠️ Atrasado</span>';
-        else flag='<span class="big-flag">🛠️ Em produção</span>';
-        const extras=[];
-        if(nprod)extras.push(`📦 ${nprod}`);
-        if(ev.notes)extras.push('📝');
-        if(ev.attachment)extras.push('📎');
-        const icons=tps.map(t=>typeIcon(t,26)).join('');
-        const labels=tps.map(t=>t.label).join(' + ');
-        const foto=fotoDoEvento(ev);   // foto do produto/anexo para exibir no dia
+      if(dayEvents.length>=1){
+        const fotos=fotosDoDia(dayEvents);
+        // status do dia (prioridade: atrasado > em produção > postado) — para a tarja
+        const algumAtraso=dayEvents.some(ev=>ev.status!=='postado'&&ev.date<today);
+        const algumProducao=dayEvents.some(ev=>ev.status!=='postado'&&!(ev.date<today));
+        const statusCls=algumAtraso?'is-atraso':(algumProducao?'is-producao':'is-postado');
+        let flag;
+        if(algumAtraso)flag='<span class="big-flag">⚠️ Atrasado</span>';
+        else if(algumProducao)flag='<span class="big-flag">🛠️ Em produção</span>';
+        else flag='<span class="big-flag">✅ Postado</span>';
+        // título: nome do projeto (1 só) ou "N projetos"
+        const titulo=dayEvents.length===1?esc(dayEvents[0].title):dayEvents.length+' projetos';
+        // ícones de tipo (de todos os projetos, sem repetir)
+        const tipoKeys=[...new Set(dayEvents.flatMap(ev=>ev.types||(ev.type?[ev.type]:[])))];
+        const icons=tipoKeys.map(k=>TYPES[k]).filter(Boolean).map(t=>typeIcon(t,22)).join('');
+        const labels=dayEvents.length===1?evTypes(dayEvents[0]).map(t=>t.label).join(' + '):'';
+
         const bigEv=document.createElement('button');
-        bigEv.className='big-ev '+statusCls+(foto?' has-foto':'');
+        bigEv.className='big-ev '+statusCls;
+
+        let visual;
+        if(fotos.length===0){
+          bigEv.classList.remove('has-foto');
+          visual=`<span class="big-ev-icon">${icons}</span>`;
+        }else if(fotos.length===1){
+          bigEv.classList.add('has-foto');
+          visual=`<span class="big-ev-foto"><img src="${fotos[0]}" alt="" loading="lazy"><span class="big-ev-tipos">${icons}</span></span>`;
+        }else{
+          // várias fotos: grid de miniaturas que diminui conforme a quantidade
+          bigEv.classList.add('has-fotos');
+          const mostra=fotos.slice(0,9);
+          const cols=fotos.length<=4?2:3;
+          const resto=fotos.length-mostra.length;
+          visual=`<span class="big-ev-grid" style="grid-template-columns:repeat(${cols},1fr)">`+
+            mostra.map((f,i)=>{
+              if(i===mostra.length-1&&resto>0)
+                return `<span class="gi"><img src="${f}" alt="" loading="lazy"><span class="gi-more">+${resto}</span></span>`;
+              return `<span class="gi"><img src="${f}" alt="" loading="lazy"></span>`;
+            }).join('')+
+            `</span>`;
+        }
+
+        const extras=[];
+        const totalProd=dayEvents.reduce((s,ev)=>s+((ev.products||[]).length),0);
+        if(totalProd)extras.push(`📦 ${totalProd}`);
+        if(dayEvents.some(ev=>ev.notes))extras.push('📝');
+        if(dayEvents.some(ev=>ev.attachment))extras.push('📎');
+
         bigEv.innerHTML=`
-          ${foto
-            ? `<span class="big-ev-foto"><img src="${foto}" alt="" loading="lazy"><span class="big-ev-tipos">${icons}</span></span>`
-            : `<span class="big-ev-icon">${icons}</span>`}
-          <span class="big-ev-title">${esc(ev.title)}</span>
-          <span class="big-ev-type">${esc(labels)}</span>
+          ${visual}
+          <span class="big-ev-title">${titulo}</span>
+          ${labels?`<span class="big-ev-type">${esc(labels)}</span>`:''}
           ${flag}
           ${extras.length?`<span class="big-ev-extras">${extras.join(' · ')}</span>`:''}`;
         bigEv.onclick=(e)=>{e.stopPropagation();openDay(c.date)};
         cell.append(bigEv);
-      }else if(dayEvents.length>1){
-        // fallback: mais de um projeto no mesmo dia (faixas compactas)
-        const evBox=document.createElement('div');evBox.className='events';
-        dayEvents.slice(0,3).forEach(ev=>{
-          const icons=evTypes(ev).map(t=>typeIcon(t,13)).join('');
-          const overdue=ev.status!=='postado' && ev.date<today;
-          const b=document.createElement('button');
-          b.className='ev'+(ev.status==='postado'?' type-postado':(overdue?' type-limite':''));
-          let badges='';
-          if(ev.attachment)badges+='<span class="ev-badge">📎</span>';
-          if(ev.status==='postado')badges+='<span class="ev-badge">✅</span>';
-          else if(overdue)badges+='<span class="ev-badge">⚠️</span>';
-          b.innerHTML=`<span class="ev-icon">${icons}</span>
-            <span class="ev-name">${esc(ev.title)}</span>
-            <span class="ev-badges">${badges}</span>`;
-          b.onclick=(e)=>{e.stopPropagation();openDay(c.date)};
-          evBox.append(b);
-        });
-        if(dayEvents.length>3){
-          const more=document.createElement('div');more.className='ev-more';more.textContent='+'+(dayEvents.length-3)+' mais';
-          evBox.append(more);
-        }
-        cell.append(evBox);
       }
       cell.onclick=()=>openDay(c.date);
     }
